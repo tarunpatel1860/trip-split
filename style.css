@@ -289,7 +289,20 @@ button:disabled { opacity: .55; cursor: default; }
   place-items: center;
   font-weight: 700;
   flex: 0 0 auto;
+  position: relative;
 }
+.avatar .dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--card);
+}
+.row.is-unseen .row-title { font-weight: 750; }
+.avatar[data-ack] { cursor: pointer; }
 .avatar.sm { width: 30px; height: 30px; border-radius: 9px; font-size: .85rem; }
 .avatar.settle {
   background: var(--card);
