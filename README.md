@@ -104,7 +104,7 @@ If you ever lose the secret: in Apps Script, run `resetAdmin('9876543210')` and 
 | Action | Where |
 |---|---|
 | Add expense | Group home → `+` |
-| Add a refund / money received back | In the expense form, turn on **Refund / money received back** (for example a security deposit return) |
+| Add a refund / money received back | Enter a negative amount in the expense form (for example `-1500` for a deposit return) |
 | Split equally | Default; untick anyone who was not there |
 | Split exact | Toggle **Exact**, type each person's amount |
 | Edit / delete | Tap an expense |
