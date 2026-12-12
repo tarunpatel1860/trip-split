@@ -36,14 +36,14 @@
   };
 
   /* Shown at the top of the login screen and in the groups header. Keep in sync with CACHE in sw.js. */
-  var BUILD = 'v7';
+  var BUILD = 'v8';
 
   var WHATS_NEW_KEY = 'ts_seen_whats_new';
   var WHATS_NEW = {
-    id: '2026-12-refunds',
+    id: '2026-12-refunds-v2',
     title: "What's new",
     items: [
-      'You can now add refunds and money received back — like a security deposit return. When adding an expense, turn on “Refund / money received back”.'
+      'You can now add refunds and money received back — like a security deposit return. Just enter a negative amount (for example, -1500).'
     ]
   };
 
@@ -677,7 +677,6 @@
     var existingAmount = existing ? (Number(existing.amountPaise) || 0) : 0;
     var draft = {
       mode: existing && !isEqualSplit(existing.amountPaise, existing.shares) ? 'exact' : 'equal',
-      refund: existingAmount < 0,
       selected: new Set(existing ? existing.shares.map(function (s) { return s.userId; }) : members.map(function (m) { return m.userId; })),
       exact: new Map(existing ? existing.shares.map(function (s) { return [s.userId, (Math.abs(Number(s.amountPaise) || 0) / 100).toFixed(2)]; }) : [])
     };
@@ -692,15 +691,12 @@
       '<main class="wrap">' +
         '<section class="card">' +
           '<label class="muted small" for="amount">Amount</label>' +
-          '<div class="amount-row"><span class="rupee">₹</span>' +
+          '<div class="amount-row"><button type="button" class="rupee sign-toggle" id="signToggle" aria-label="Toggle negative amount" title="Tap to switch refund/spend">₹</button>' +
             '<input id="amount" class="amount-input" inputmode="decimal" placeholder="0.00" value="' +
-              (existing ? esc((Math.abs(existingAmount) / 100).toFixed(2)) : '') + '"></div>' +
-          '<label class="refund-toggle">' +
-            '<input type="checkbox" id="isRefund"' + (draft.refund ? ' checked' : '') + '>' +
-            '<span>Refund / money received back</span>' +
-          '</label>' +
+              (existing ? esc((existingAmount / 100).toFixed(2)) : '') + '"></div>' +
+          '<div class="muted small field-hint" id="amountHint">For a refund, enter a negative amount.</div>' +
           '<label class="muted small" for="note">What was it for?</label>' +
-          '<input id="note" placeholder="Dinner, cab, hotel, deposit refund…" maxlength="120" value="' + esc(existing ? existing.note : '') + '">' +
+          '<input id="note" placeholder="Dinner, cab, hotel…" maxlength="120" value="' + esc(existing ? existing.note : '') + '">' +
           '<div class="two">' +
             '<div><label class="muted small" for="paidBy">Paid by</label>' +
               '<select id="paidBy">' + members.map(function (m) {
@@ -728,26 +724,25 @@
     function formAmountPaise() {
       var raw = toPaise($('#amount').value);
       if (raw === null) return null;
-      var abs = Math.abs(raw);
-      if (abs === 0) return 0;
-      return draft.refund ? -abs : abs;
+      return raw;
     }
 
     function updateRemain() {
       var hint = $('#splitHint');
       if (!hint) return;
       var total = formAmountPaise() || 0;
+      var isRefund = total < 0;
       var sum = 0;
       $$('[data-exact]').forEach(function (input) {
         if (!input.disabled) {
           var v = toPaise(input.value) || 0;
-          sum += draft.refund ? -Math.abs(v) : Math.abs(v);
+          sum += isRefund ? -Math.abs(v) : Math.abs(v);
         }
       });
       var diff = total - sum;
       var absDiff = Math.abs(diff);
       var balanced = diff === 0;
-      var left = draft.refund ? diff < 0 : diff > 0;
+      var left = isRefund ? diff < 0 : diff > 0;
       hint.innerHTML = 'Total ' + money(total) + ' · assigned ' + money(sum) + ' · ' +
         '<strong class="' + (balanced ? 'pos' : 'neg') + '">' +
         (balanced ? 'balanced' : money(absDiff) + (left ? ' left' : ' over')) +
@@ -774,7 +769,7 @@
           '</label>';
         }).join('');
         hint.textContent = amountPaise ?
-          (draft.refund ? 'Refund split between ' : 'Split between ') + selectedIds.length + (selectedIds.length === 1 ? ' person.' : ' people.') : '';
+          (amountPaise < 0 ? 'Refund split between ' : 'Split between ') + selectedIds.length + (selectedIds.length === 1 ? ' person.' : ' people.') : '';
       } else {
         box.innerHTML = members.map(function (m) {
           var on = draft.selected.has(m.userId);
@@ -810,15 +805,35 @@
 
     $('#cancel').onclick = function () { go('/g/' + gid); };
 
+    function syncSignToggle() {
+      var btn = $('#signToggle');
+      if (!btn) return;
+      var neg = String($('#amount').value || '').trim().charAt(0) === '-';
+      btn.textContent = neg ? '−₹' : '₹';
+      btn.classList.toggle('neg', neg);
+    }
+
     $('#amount').oninput = function () {
+      syncSignToggle();
       if (draft.mode === 'equal') drawSplit();
       else updateRemain();
     };
 
-    $('#isRefund').onchange = function () {
-      draft.refund = $('#isRefund').checked;
+    $('#signToggle').onclick = function () {
+      var input = $('#amount');
+      var raw = String(input.value || '').trim();
+      if (!raw) {
+        input.value = '-';
+        syncSignToggle();
+        input.focus();
+        return;
+      }
+      if (raw.charAt(0) === '-') input.value = raw.slice(1);
+      else input.value = '-' + raw;
+      syncSignToggle();
       if (draft.mode === 'equal') drawSplit();
       else updateRemain();
+      input.focus();
     };
 
     $$('.seg-btn').forEach(function (button) {
@@ -845,9 +860,9 @@
       errorBox.textContent = '';
 
       var amountPaise = formAmountPaise();
-      if (!amountPaise) { errorBox.textContent = draft.refund ? 'Enter a refund amount greater than zero.' : 'Enter an amount greater than zero.'; return; }
+      if (!amountPaise) { errorBox.textContent = 'Enter an amount (use a negative amount for a refund).'; return; }
 
-      var note = $('#note').value.trim() || (draft.refund ? 'Refund' : 'Expense');
+      var note = $('#note').value.trim() || (amountPaise < 0 ? 'Refund' : 'Expense');
       var paidBy = $('#paidBy').value;
       var date = dateKey($('#date').value) || today();
       var ids = members.map(function (m) { return m.userId; })
@@ -863,7 +878,7 @@
           var v = toPaise(draft.exact.get(id) || '0');
           if (v === null) v = 0;
           var abs = Math.abs(v);
-          return { userId: id, amountPaise: draft.refund ? -abs : abs };
+          return { userId: id, amountPaise: amountPaise < 0 ? -abs : abs };
         });
         var sum = shares.reduce(function (total, s) { return total + s.amountPaise; }, 0);
         if (sum !== amountPaise) {
@@ -910,6 +925,7 @@
       }).catch(function (err) { toast(err.message); });
     };
 
+    syncSignToggle();
     drawSplit();
   }
 
