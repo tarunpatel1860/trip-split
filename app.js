@@ -36,7 +36,16 @@
   };
 
   /* Shown at the top of the login screen and in the groups header. Keep in sync with CACHE in sw.js. */
-  var BUILD = 'v6';
+  var BUILD = 'v7';
+
+  var WHATS_NEW_KEY = 'ts_seen_whats_new';
+  var WHATS_NEW = {
+    id: '2026-12-refunds',
+    title: "What's new",
+    items: [
+      'You can now add refunds and money received back — like a security deposit return. When adding an expense, turn on “Refund / money received back”.'
+    ]
+  };
 
   var state = {
     user: LS.get('ts_user', null),
@@ -567,10 +576,13 @@
 
       var mine = (row.shares || []).filter(function (s) { return s.userId === state.user.userId; })[0];
       var share = mine ? mine.amountPaise : 0;
+      var isRefund = (Number(row.amountPaise) || 0) < 0;
       activityRows += '<button class="row" data-e="' + esc(row.id) + '">' +
-        '<span class="avatar">' + esc(initials(row.note || 'E')) + '</span>' +
-        '<span class="grow"><span class="row-title">' + esc(row.note || 'Expense') + '</span>' +
-        '<span class="muted small">' + esc(nameOf(row.paidBy)) + ' paid ' + money(row.amountPaise) +
+        '<span class="avatar' + (isRefund ? ' refund' : '') + '">' + esc(isRefund ? '↩' : initials(row.note || 'E')) + '</span>' +
+        '<span class="grow"><span class="row-title">' + esc(row.note || 'Expense') +
+          (isRefund ? ' <span class="tag refund">refund</span>' : '') + '</span>' +
+        '<span class="muted small">' + esc(nameOf(row.paidBy)) + (isRefund ? ' got back ' : ' paid ') +
+          money(Math.abs(Number(row.amountPaise) || 0)) +
         (time ? ' · ' + esc(time) : '') + '</span></span>' +
         '<span class="row-amt">' + (share ? money(share) : '') + '</span>' +
       '</button>';
@@ -662,10 +674,12 @@
     if (!members.length) return go('/g/' + gid);
     var me = state.user.userId;
 
+    var existingAmount = existing ? (Number(existing.amountPaise) || 0) : 0;
     var draft = {
       mode: existing && !isEqualSplit(existing.amountPaise, existing.shares) ? 'exact' : 'equal',
+      refund: existingAmount < 0,
       selected: new Set(existing ? existing.shares.map(function (s) { return s.userId; }) : members.map(function (m) { return m.userId; })),
-      exact: new Map(existing ? existing.shares.map(function (s) { return [s.userId, (s.amountPaise / 100).toFixed(2)]; }) : [])
+      exact: new Map(existing ? existing.shares.map(function (s) { return [s.userId, (Math.abs(Number(s.amountPaise) || 0) / 100).toFixed(2)]; }) : [])
     };
 
     app.innerHTML =
@@ -680,9 +694,13 @@
           '<label class="muted small" for="amount">Amount</label>' +
           '<div class="amount-row"><span class="rupee">₹</span>' +
             '<input id="amount" class="amount-input" inputmode="decimal" placeholder="0.00" value="' +
-              (existing ? esc((existing.amountPaise / 100).toFixed(2)) : '') + '"></div>' +
+              (existing ? esc((Math.abs(existingAmount) / 100).toFixed(2)) : '') + '"></div>' +
+          '<label class="refund-toggle">' +
+            '<input type="checkbox" id="isRefund"' + (draft.refund ? ' checked' : '') + '>' +
+            '<span>Refund / money received back</span>' +
+          '</label>' +
           '<label class="muted small" for="note">What was it for?</label>' +
-          '<input id="note" placeholder="Dinner, cab, hotel…" maxlength="120" value="' + esc(existing ? existing.note : '') + '">' +
+          '<input id="note" placeholder="Dinner, cab, hotel, deposit refund…" maxlength="120" value="' + esc(existing ? existing.note : '') + '">' +
           '<div class="two">' +
             '<div><label class="muted small" for="paidBy">Paid by</label>' +
               '<select id="paidBy">' + members.map(function (m) {
@@ -707,25 +725,39 @@
         '<p id="formErr" class="err"></p>' +
       '</main>';
 
+    function formAmountPaise() {
+      var raw = toPaise($('#amount').value);
+      if (raw === null) return null;
+      var abs = Math.abs(raw);
+      if (abs === 0) return 0;
+      return draft.refund ? -abs : abs;
+    }
+
     function updateRemain() {
       var hint = $('#splitHint');
       if (!hint) return;
-      var total = toPaise($('#amount').value) || 0;
+      var total = formAmountPaise() || 0;
       var sum = 0;
       $$('[data-exact]').forEach(function (input) {
-        if (!input.disabled) sum += (toPaise(input.value) || 0);
+        if (!input.disabled) {
+          var v = toPaise(input.value) || 0;
+          sum += draft.refund ? -Math.abs(v) : Math.abs(v);
+        }
       });
       var diff = total - sum;
+      var absDiff = Math.abs(diff);
+      var balanced = diff === 0;
+      var left = draft.refund ? diff < 0 : diff > 0;
       hint.innerHTML = 'Total ' + money(total) + ' · assigned ' + money(sum) + ' · ' +
-        '<strong class="' + (diff === 0 ? 'pos' : 'neg') + '">' +
-        (diff === 0 ? 'balanced' : money(Math.abs(diff)) + (diff > 0 ? ' left' : ' over')) +
+        '<strong class="' + (balanced ? 'pos' : 'neg') + '">' +
+        (balanced ? 'balanced' : money(absDiff) + (left ? ' left' : ' over')) +
         '</strong>';
     }
 
     function drawSplit() {
       var box = $('#splitBox');
       var hint = $('#splitHint');
-      var amountPaise = toPaise($('#amount').value) || 0;
+      var amountPaise = formAmountPaise() || 0;
       var selectedIds = members.map(function (m) { return m.userId; })
         .filter(function (id) { return draft.selected.has(id); });
 
@@ -742,7 +774,7 @@
           '</label>';
         }).join('');
         hint.textContent = amountPaise ?
-          'Split between ' + selectedIds.length + (selectedIds.length === 1 ? ' person.' : ' people.') : '';
+          (draft.refund ? 'Refund split between ' : 'Split between ') + selectedIds.length + (selectedIds.length === 1 ? ' person.' : ' people.') : '';
       } else {
         box.innerHTML = members.map(function (m) {
           var on = draft.selected.has(m.userId);
@@ -783,6 +815,12 @@
       else updateRemain();
     };
 
+    $('#isRefund').onchange = function () {
+      draft.refund = $('#isRefund').checked;
+      if (draft.mode === 'equal') drawSplit();
+      else updateRemain();
+    };
+
     $$('.seg-btn').forEach(function (button) {
       button.onclick = function () {
         var next = button.getAttribute('data-mode');
@@ -790,12 +828,12 @@
         draft.mode = next;
         $$('.seg-btn').forEach(function (b) { b.classList.toggle('active', b === button); });
         if (draft.mode === 'exact') {
-          var total = toPaise($('#amount').value) || 0;
+          var total = formAmountPaise() || 0;
           var ids = members.map(function (m) { return m.userId; })
             .filter(function (id) { return draft.selected.has(id); });
           draft.exact = new Map();
           equalShares(total, ids).forEach(function (s) {
-            draft.exact.set(s.userId, (s.amountPaise / 100).toFixed(2));
+            draft.exact.set(s.userId, (Math.abs(s.amountPaise) / 100).toFixed(2));
           });
         }
         drawSplit();
@@ -806,10 +844,10 @@
       var errorBox = $('#formErr');
       errorBox.textContent = '';
 
-      var amountPaise = toPaise($('#amount').value);
-      if (!amountPaise || amountPaise <= 0) { errorBox.textContent = 'Enter an amount greater than zero.'; return; }
+      var amountPaise = formAmountPaise();
+      if (!amountPaise) { errorBox.textContent = draft.refund ? 'Enter a refund amount greater than zero.' : 'Enter an amount greater than zero.'; return; }
 
-      var note = $('#note').value.trim() || 'Expense';
+      var note = $('#note').value.trim() || (draft.refund ? 'Refund' : 'Expense');
       var paidBy = $('#paidBy').value;
       var date = dateKey($('#date').value) || today();
       var ids = members.map(function (m) { return m.userId; })
@@ -822,7 +860,10 @@
         shares = equalShares(amountPaise, ids);
       } else {
         shares = ids.map(function (id) {
-          return { userId: id, amountPaise: toPaise(draft.exact.get(id) || '0') || 0 };
+          var v = toPaise(draft.exact.get(id) || '0');
+          if (v === null) v = 0;
+          var abs = Math.abs(v);
+          return { userId: id, amountPaise: draft.refund ? -abs : abs };
         });
         var sum = shares.reduce(function (total, s) { return total + s.amountPaise; }, 0);
         if (sum !== amountPaise) {
@@ -886,18 +927,20 @@
     }
 
     var mine = (expense.shares || []).filter(function (s) { return s.userId === state.user.userId; })[0];
+    var isRefund = (Number(expense.amountPaise) || 0) < 0;
 
     app.innerHTML =
       '<header class="top">' +
         '<button class="icon-btn" id="back" aria-label="Back">‹</button>' +
-        '<div class="grow"><div class="title">' + esc(expense.note || 'Expense') + '</div>' +
+        '<div class="grow"><div class="title">' + esc(expense.note || (isRefund ? 'Refund' : 'Expense')) + '</div>' +
         '<div class="muted small">' + esc(dateLabel(expense.date)) + '</div></div>' +
         '<span class="icon-btn spacer"></span>' +
       '</header>' +
       '<main class="wrap">' +
         '<section class="card hero">' +
+          (isRefund ? '<div class="tag refund" style="display:inline-block;margin-bottom:8px;">Refund</div>' : '') +
           '<div class="hero-amt">' + money(expense.amountPaise) + '</div>' +
-          '<div class="muted small">' + esc(nameOf(expense.paidBy)) + ' paid</div>' +
+          '<div class="muted small">' + esc(nameOf(expense.paidBy)) + (isRefund ? ' got back' : ' paid') + '</div>' +
         '</section>' +
         '<section class="card"><h3>Split</h3>' +
           (expense.shares || []).map(function (s) {
@@ -1279,6 +1322,55 @@
     toastTimer = setTimeout(function () { el.hidden = true; }, 3200);
   }
 
+  /* ---------- what's new ---------- */
+
+  function maybeShowWhatsNew() {
+    var seen;
+    try { seen = localStorage.getItem(WHATS_NEW_KEY); } catch (e) { return; }
+    if (seen === WHATS_NEW.id) return;
+
+    // Only show to existing users (people updating), not brand-new visitors.
+    var isExisting = false;
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('ts_') === 0 && k !== WHATS_NEW_KEY) { isExisting = true; break; }
+      }
+    } catch (e) { return; }
+    if (!isExisting) {
+      try { localStorage.setItem(WHATS_NEW_KEY, WHATS_NEW.id); } catch (e) {}
+      return;
+    }
+
+    if (document.getElementById('whatsNewModal')) return;
+
+    var wrap = document.createElement('div');
+    wrap.id = 'whatsNewModal';
+    wrap.className = 'modal-backdrop';
+    wrap.innerHTML =
+      '<div class="card modal" role="dialog" aria-modal="true" aria-label="What\'s new">' +
+        '<div class="eyebrow">Updated</div>' +
+        '<h2 style="margin:6px 0 10px;">' + esc(WHATS_NEW.title) + '</h2>' +
+        '<ul class="whats-new-list">' +
+          WHATS_NEW.items.map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') +
+        '</ul>' +
+        '<div class="actions" style="margin-top:14px;">' +
+          '<button class="primary" id="whatsNewOk">Got it</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(wrap);
+
+    function dismiss() {
+      try { localStorage.setItem(WHATS_NEW_KEY, WHATS_NEW.id); } catch (e) {}
+      if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+    }
+    wrap.addEventListener('click', function (e) {
+      if (e.target === wrap) dismiss();
+    });
+    var ok = document.getElementById('whatsNewOk');
+    if (ok) ok.onclick = dismiss;
+  }
+
   /* ---------- boot ---------- */
 
   window.addEventListener('hashchange', route);
@@ -1305,4 +1397,5 @@
 
   initAutoUpdate();
   route();
+  maybeShowWhatsNew();
 })();
