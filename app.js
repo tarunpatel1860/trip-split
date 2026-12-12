@@ -36,14 +36,15 @@
   };
 
   /* Shown at the top of the login screen and in the groups header. Keep in sync with CACHE in sw.js. */
-  var BUILD = 'v8';
+  var BUILD = 'v9';
 
   var WHATS_NEW_KEY = 'ts_seen_whats_new';
   var WHATS_NEW = {
-    id: '2026-12-refunds-v2',
+    id: '2026-12-ack-v1',
     title: "What's new",
     items: [
-      'You can now add refunds and money received back — like a security deposit return. Just enter a negative amount (for example, -1500).'
+      'Add refunds / money received back by entering a negative amount (for example, -1500).',
+      'New or changed entries show a dot. Tap the icon to mark seen (or open the entry). Use the “New” filter to see what changed.'
     ]
   };
 
@@ -55,7 +56,7 @@
   };
 
   var currentGid = null;
-  var activityFilter = { gid: null, payer: 'all' };
+  var activityFilter = { gid: null, payer: 'all', view: 'all' };
 
   function $(sel, root) { return (root || document).querySelector(sel); }
   function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
@@ -121,6 +122,49 @@
 
   function saveGroupCache(g) {
     LS.set(cacheKey(g.group.groupId), g);
+  }
+
+  /* ---------- acknowledgements (local-only) ---------- */
+
+  function ackKey(gid) { return 'ts_ack_' + gid; }
+  function loadAck(gid) { return LS.get(ackKey(gid), null); }
+  function saveAck(gid, ack) { LS.set(ackKey(gid), ack); }
+
+  function ensureAckSeeded(g) {
+    var gid = g.group.groupId;
+    var existing = loadAck(gid);
+    if (existing && typeof existing === 'object') return existing;
+    // First time on this device: mark current records as seen to avoid a noisy flood.
+    var ack = {};
+    (g.expenses || []).forEach(function (r) { if (!Number(r.deleted)) ack[r.id] = Number(r.updatedAt) || 0; });
+    (g.settlements || []).forEach(function (r) { if (!Number(r.deleted)) ack[r.id] = Number(r.updatedAt) || 0; });
+    saveAck(gid, ack);
+    return ack;
+  }
+
+  function isRowSeen(row, ack) {
+    return (Number((ack || {})[row.id]) || 0) >= (Number(row.updatedAt) || 0);
+  }
+
+  function isUnseenRow(row, ack) {
+    if (!row || Number(row.deleted)) return false;
+    if (state.user && row.updatedBy === state.user.userId) return false;
+    return !isRowSeen(row, ack);
+  }
+
+  function markRowSeen(gid, row) {
+    var ack = loadAck(gid) || {};
+    ack[row.id] = Number(row.updatedAt) || 0;
+    saveAck(gid, ack);
+    return ack;
+  }
+
+  function toggleRowSeen(gid, row) {
+    var ack = loadAck(gid) || {};
+    if (isRowSeen(row, ack)) delete ack[row.id];
+    else ack[row.id] = Number(row.updatedAt) || 0;
+    saveAck(gid, ack);
+    return ack;
   }
 
   function ensureGroupCache(group) {
@@ -493,7 +537,13 @@
         (Number(b.row.createdAt) || 0) - (Number(a.row.createdAt) || 0);
     });
 
-    if (activityFilter.gid !== gid) activityFilter = { gid: gid, payer: 'all' };
+    if (activityFilter.gid !== gid) activityFilter = { gid: gid, payer: 'all', view: 'all' };
+
+    var ack = ensureAckSeeded(g);
+    var unseenCount = activity.reduce(function (n, item) {
+      return n + (isUnseenRow(item.row, ack) ? 1 : 0);
+    }, 0);
+    if (activityFilter.view === 'new' && unseenCount === 0) activityFilter.view = 'all';
 
     var payerSet = {};
     activity.forEach(function (item) {
@@ -510,20 +560,30 @@
       activityFilter.payer = 'all';
     }
 
-    var shownActivity = activityFilter.payer === 'all' ? activity : activity.filter(function (item) {
+    var shownActivity = activity.filter(function (item) {
+      if (activityFilter.view === 'new' && !isUnseenRow(item.row, ack)) return false;
+      if (activityFilter.payer === 'all') return true;
       var payer = item.kind === 'expense' ? item.row.paidBy : item.row.fromUser;
       return payer === activityFilter.payer;
     });
 
-    var filterBar = payerIds.length > 1 ?
-      '<div class="filter-bar" role="group" aria-label="Filter by payer">' +
-        '<button class="filter-chip' + (activityFilter.payer === 'all' ? ' active' : '') +
-          '" data-payer="all" aria-pressed="' + (activityFilter.payer === 'all') + '">All payers</button>' +
-        payerIds.map(function (id) {
-          return '<button class="filter-chip' + (activityFilter.payer === id ? ' active' : '') +
-            '" data-payer="' + esc(id) + '" aria-pressed="' + (activityFilter.payer === id) + '">' +
-            esc(labelOf(id)) + '</button>';
-        }).join('') +
+    var showFilterBar = payerIds.length > 1 || unseenCount > 0 || activityFilter.view === 'new';
+    var filterBar = showFilterBar ?
+      '<div class="filter-bar" role="group" aria-label="Activity filters">' +
+        (unseenCount > 0 || activityFilter.view === 'new' ?
+          '<button class="filter-chip' + (activityFilter.view === 'new' ? ' active' : '') +
+            '" data-view="new" aria-pressed="' + (activityFilter.view === 'new') + '">New' +
+            (unseenCount > 0 ? ' (' + unseenCount + ')' : '') + '</button>' : '') +
+        (activityFilter.view === 'new' && unseenCount > 0 ?
+          '<button class="filter-chip" data-mark-all-seen="1">Mark all seen</button>' : '') +
+        (payerIds.length > 1 ?
+          '<button class="filter-chip' + (activityFilter.payer === 'all' && activityFilter.view !== 'new' ? ' active' : '') +
+            '" data-payer="all" aria-pressed="' + (activityFilter.payer === 'all' && activityFilter.view !== 'new') + '">All payers</button>' +
+          payerIds.map(function (id) {
+            return '<button class="filter-chip' + (activityFilter.payer === id ? ' active' : '') +
+              '" data-payer="' + esc(id) + '" aria-pressed="' + (activityFilter.payer === id) + '">' +
+              esc(labelOf(id)) + '</button>';
+          }).join('') : '') +
       '</div>' : '';
 
     var settle = suggestions(net);
@@ -564,8 +624,11 @@
       var time = formatTime(row.createdAt);
 
       if (item.kind === 'settlement') {
-        activityRows += '<button class="row settle-row" data-s="' + esc(row.id) + '">' +
-          '<span class="avatar settle" aria-hidden="true">⇄</span>' +
+        var unseenS = isUnseenRow(row, ack);
+        var canAckS = !state.user || row.updatedBy !== state.user.userId;
+        activityRows += '<button class="row settle-row' + (unseenS ? ' is-unseen' : '') + '" data-s="' + esc(row.id) + '">' +
+          '<span class="avatar settle' + (unseenS ? ' unseen' : '') + '"' + (canAckS ? ' data-ack="' + esc(row.id) + '" data-kind="settlement"' : '') + '>⇄' +
+            (unseenS ? '<span class="dot" aria-hidden="true"></span>' : '') + '</span>' +
           '<span class="grow"><span class="row-title">' + esc(labelOf(row.fromUser)) +
             ' paid ' + esc(labelOf(row.toUser)) + '</span>' +
           '<span class="muted small">Settlement' + (time ? ' · ' + esc(time) : '') + '</span></span>' +
@@ -577,8 +640,11 @@
       var mine = (row.shares || []).filter(function (s) { return s.userId === state.user.userId; })[0];
       var share = mine ? mine.amountPaise : 0;
       var isRefund = (Number(row.amountPaise) || 0) < 0;
-      activityRows += '<button class="row" data-e="' + esc(row.id) + '">' +
-        '<span class="avatar' + (isRefund ? ' refund' : '') + '">' + esc(isRefund ? '↩' : initials(row.note || 'E')) + '</span>' +
+      var unseen = isUnseenRow(row, ack);
+      var canAck = !state.user || row.updatedBy !== state.user.userId;
+      activityRows += '<button class="row' + (unseen ? ' is-unseen' : '') + '" data-e="' + esc(row.id) + '">' +
+        '<span class="avatar' + (isRefund ? ' refund' : '') + (unseen ? ' unseen' : '') + '"' + (canAck ? ' data-ack="' + esc(row.id) + '" data-kind="expense"' : '') + '>' + esc(isRefund ? '↩' : initials(row.note || 'E')) +
+          (unseen ? '<span class="dot" aria-hidden="true"></span>' : '') + '</span>' +
         '<span class="grow"><span class="row-title">' + esc(row.note || 'Expense') +
           (isRefund ? ' <span class="tag refund">refund</span>' : '') + '</span>' +
         '<span class="muted small">' + esc(nameOf(row.paidBy)) + (isRefund ? ' got back ' : ' paid ') +
@@ -615,6 +681,8 @@
           '</span></div>' +
           filterBar +
           (activityRows ? '<div class="list card tight">' + activityRows + '</div>' :
+            activityFilter.view === 'new' ?
+              '<div class="empty card">You’re all caught up.<br><span class="muted small">No new or changed entries.</span></div>' :
             activity.length && activityFilter.payer !== 'all' ?
               '<div class="empty card">Nothing paid by <strong>' +
                 esc(labelOf(activityFilter.payer)) + '</strong> yet.</div>' :
@@ -636,9 +704,41 @@
     $$('[data-s]').forEach(function (el) {
       el.onclick = function () { go('/g/' + gid + '/s/' + el.getAttribute('data-s')); };
     });
+    $$('[data-ack]').forEach(function (el) {
+      el.onclick = function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        var id = el.getAttribute('data-ack');
+        var kind = el.getAttribute('data-kind');
+        var row = kind === 'settlement'
+          ? (g.settlements || []).filter(function (s) { return s.id === id; })[0]
+          : (g.expenses || []).filter(function (x) { return x.id === id; })[0];
+        if (!row) return;
+        toggleRowSeen(gid, row);
+        renderHome(gid);
+      };
+    });
     $$('[data-payer]').forEach(function (el) {
       el.onclick = function () {
         activityFilter.payer = el.getAttribute('data-payer');
+        activityFilter.view = 'all';
+        renderHome(gid);
+      };
+    });
+    $$('[data-view]').forEach(function (el) {
+      el.onclick = function () {
+        activityFilter.view = activityFilter.view === 'new' ? 'all' : 'new';
+        if (activityFilter.view === 'new') activityFilter.payer = 'all';
+        renderHome(gid);
+      };
+    });
+    $$('[data-mark-all-seen]').forEach(function (el) {
+      el.onclick = function () {
+        var ack = loadAck(gid) || {};
+        activity.forEach(function (item) {
+          if (isUnseenRow(item.row, ack)) ack[item.row.id] = Number(item.row.updatedAt) || 0;
+        });
+        saveAck(gid, ack);
         renderHome(gid);
       };
     });
@@ -935,6 +1035,7 @@
 
     var expense = g.expenses.filter(function (e) { return e.id === expenseId; })[0];
     if (!expense || Number(expense.deleted)) return go('/g/' + gid);
+    markRowSeen(gid, expense);
 
     var members = g.members || [];
     function nameOf(id) {
@@ -1009,6 +1110,7 @@
 
     var settlement = g.settlements.filter(function (s) { return s.id === settlementId; })[0];
     if (!settlement || Number(settlement.deleted)) return go('/g/' + gid);
+    markRowSeen(gid, settlement);
 
     var members = g.members || [];
     function labelOf(id) {
