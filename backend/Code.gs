@@ -543,7 +543,7 @@ function sanitizeExpense(raw, groupId, memberSet, actorId) {
   if (!id) throw new Error('Expense is missing an id.');
 
   var amountPaise = Math.round(Number(raw.amountPaise));
-  if (!Number.isFinite(amountPaise) || amountPaise <= 0) throw new Error('Invalid expense amount.');
+  if (!Number.isFinite(amountPaise) || amountPaise === 0) throw new Error('Invalid expense amount. Use a positive amount for a spend or a negative amount for a refund.');
 
   var paidBy = String(raw.paidBy || '');
   if (!memberSet[paidBy]) throw new Error('Payer is not in the group.');
@@ -556,7 +556,10 @@ function sanitizeExpense(raw, groupId, memberSet, actorId) {
     var userId = String(share.userId || '');
     var amount = Math.round(Number(share.amountPaise));
     if (!memberSet[userId]) throw new Error('Participant is not in the group.');
-    if (!Number.isFinite(amount) || amount < 0) throw new Error('Invalid share amount.');
+    if (!Number.isFinite(amount)) throw new Error('Invalid share amount.');
+    // Shares must match the expense direction (negative for refunds, positive for spends).
+    if (amountPaise > 0 && amount < 0) throw new Error('Invalid share amount.');
+    if (amountPaise < 0 && amount > 0) throw new Error('Invalid share amount.');
     sum += amount;
     return { userId: userId, amountPaise: amount };
   });

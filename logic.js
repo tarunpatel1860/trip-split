@@ -12,17 +12,20 @@
     return inr.format((Number(paise) || 0) / 100);
   }
 
-  // "1,234.5" -> 123450. Returns null for invalid input.
+  // "1,234.5" -> 123450, "-500" -> -50000. Returns null for invalid input.
   function toPaise(value) {
     if (typeof value === 'number') {
       return Number.isFinite(value) ? Math.round(value * 100) : null;
     }
     var s = String(value == null ? '' : value).trim().replace(/,/g, '');
     if (!s) return null;
-    if (!/^\d+(\.\d{0,2})?$/.test(s)) return null;
+    var sign = 1;
+    if (s.charAt(0) === '-') { sign = -1; s = s.slice(1); }
+    else if (s.charAt(0) === '+') { s = s.slice(1); }
+    if (!s || !/^\d+(\.\d{0,2})?$/.test(s)) return null;
     var parts = s.split('.');
     var b = parts[1] || '';
-    return Number(parts[0]) * 100 + Number((b + '00').slice(0, 2));
+    return sign * (Number(parts[0]) * 100 + Number((b + '00').slice(0, 2)));
   }
 
   // Deterministic: remainder paise go to the lowest sorted user ids.
@@ -30,10 +33,12 @@
     var ids = (userIds || []).slice().sort();
     if (!ids.length) return [];
     var total = Math.round(Number(totalPaise) || 0);
-    var base = Math.floor(total / ids.length);
-    var remainder = total - base * ids.length;
+    var sign = total < 0 ? -1 : 1;
+    var abs = Math.abs(total);
+    var base = Math.floor(abs / ids.length);
+    var remainder = abs - base * ids.length;
     return ids.map(function (id, i) {
-      return { userId: id, amountPaise: base + (i < remainder ? 1 : 0) };
+      return { userId: id, amountPaise: sign * (base + (i < remainder ? 1 : 0)) };
     });
   }
 
